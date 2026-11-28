@@ -70,7 +70,7 @@
   <div id="rows"></div>
 </div>
 <div class="credit" id="credit"></div>
-<div class="card" id="help"><b>Live connections</b> on this PC, coloured by app. Each glowing dot is one ping travelling the real traceroute path and back (slowed down).<br>Drag to spin · scroll to zoom</div>
+<div class="card" id="help"><b>Live connections</b> on this PC, coloured by app. Each glowing dot is one ping travelling the real traceroute path and back (slowed down).<br>Drag to spin · scroll to zoom · <b>right-click</b> your spot to set your location</div>
 
 <script>
 const WALL = new URLSearchParams(location.search).has("wallpaper");
@@ -97,18 +97,37 @@ if (navigator.geolocation) {
     if (moved) {
       rotate = null; baseScale = null;
       // share it with the local script so the wallpaper (which can't ask for location) uses it too
-      fetch("/location", { method: "POST", headers: { "Content-Type": "application/json" },
-                           body: JSON.stringify({ lat: gps.lat, lon: gps.lon, acc: gps.acc }) }).catch(() => {});
+      if (gps.acc <= 1000) postLocation({ lat: gps.lat, lon: gps.lon, acc: gps.acc });
     }
     refresh();
   }, () => { locBlocked = true; refresh(); },
   { enableHighAccuracy: true, maximumAge: 60000 });
 }
 let locBlocked = false;
+function postLocation(body) {
+  return fetch("/location", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+    .then(() => poll()).catch(() => {});
+}
 function savedLocText(m) {
+  if (m.src === "manual") return "location you picked on the map" + (m.city ? " · " + m.city : "");
   if (m.src === "device") return "saved device location" + (m.city ? " · " + m.city : "");
-  if (m.src === "ip") return `approximate (${m.city || "internet provider's city"}) · open this page in a browser once and allow location`;
-  return "saved location: " + m.city;
+  if (m.src === "ip") return WALL ? `approximate (${m.city || "internet provider's city"}) · set it at localhost:${location.port} in a browser`
+                                  : `approximate (${m.city || "internet provider's city"}) · right-click your spot on the globe to fix it`;
+  return "saved location" + (m.city ? ": " + m.city : "");
+}
+// right-click the globe (browser only) = "I am here"
+function pickHere(ev) {
+  if (WALL) return;
+  ev.preventDefault();
+  const p = proj.invert(d3.pointer(ev, svg.node()));
+  if (!p || d3.geoDistance(p, [-proj.rotate()[0], -proj.rotate()[1]]) > Math.PI / 2) return;
+  postLocation({ lat: p[1], lon: p[0], acc: 0, manual: true });
+}
+function useDeviceLocation() {
+  postLocation({ reset: true }).then(() => {
+    rotate = null;
+    if (gps && gps.acc <= 1000) postLocation({ lat: gps.lat, lon: gps.lon, acc: gps.acc });
+  });
 }
 
 const svg = d3.select("#globe");
@@ -121,6 +140,7 @@ svg.call(d3.drag().on("drag", ev => {
   rotate = [r[0] + ev.dx * k, Math.max(-80, Math.min(80, r[1] - ev.dy * k))];
   interacting(); drawStatic();
 }));
+svg.on("contextmenu", pickHere);
 svg.on("wheel", ev => {
   if (WALL) return;
   ev.preventDefault();
@@ -140,14 +160,23 @@ async function poll() {
   refresh(); spawnPackets();
 }
 function refresh() {
-  if (gps) { me = { lat: gps.lat, lon: gps.lon, city: "" }; meSrc = `your device location (±${Math.round(gps.acc)} m)`; }
+  // a spot you picked wins, then a good device fix, then whatever the script has saved
+  const manual = state.me && state.me.src === "manual";
+  if (!manual && gps && gps.acc <= 1000) { me = { lat: gps.lat, lon: gps.lon, city: "" }; meSrc = `your device location (±${Math.round(gps.acc)} m)`; }
   else if (state.me) {
     // a location saved by another tab can arrive later: re-centre on it
     if (!me || me.lat !== state.me.lat || me.lon !== state.me.lon) { rotate = null; baseScale = null; }
     me = state.me; meSrc = savedLocText(state.me);
-    if (locBlocked && !WALL) meSrc = "location access blocked · " + meSrc;
+    if (locBlocked && !WALL && !manual) meSrc = "location access blocked · " + meSrc;
   }
-  document.getElementById("loc").textContent = "◉ " + meSrc;
+  const loc = document.getElementById("loc");
+  loc.textContent = "◉ " + meSrc;
+  if (manual && !WALL) {
+    const a = document.createElement("a");
+    a.href = "#"; a.textContent = " · use device location instead"; a.style.color = "var(--muted)";
+    a.onclick = e => { e.preventDefault(); useDeviceLocation(); };
+    loc.appendChild(a);
+  }
   resolvePlaces(); drawList(); drawStatic();
 }
 

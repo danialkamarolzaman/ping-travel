@@ -90,23 +90,29 @@ def find_location():
     try:
         with urllib.request.urlopen("http://ip-api.com/json/?fields=lat,lon,city,country", timeout=8) as r:
             g = json.load(r)
-        MY_LOCATION = {"lat": g["lat"], "lon": g["lon"], "city": g.get("city", ""), "country": g.get("country", ""), "src": "ip"}
+        found = {"lat": g["lat"], "lon": g["lon"], "city": g.get("city", ""), "country": g.get("country", ""), "src": "ip"}
     except Exception as e:
         print("could not look up your location:", e)
-        MY_LOCATION = {"lat": 0.0, "lon": 0.0, "city": "unknown", "country": "", "src": "ip"}
+        found = {"lat": 0.0, "lon": 0.0, "city": "unknown", "country": "", "src": "ip"}
+    with lock:
+        if not MY_LOCATION:   # a device/manual location may have arrived while we were asking
+            MY_LOCATION = found
     return MY_LOCATION
 
 
-def save_device_location(lat, lon, acc):
-    # a browser tab with location access shares it here, so the wallpaper (no location access) can use it too
+def save_device_location(lat, lon, acc, src="device"):
+    # the browser page shares its location here (device = from the OS, manual = you picked it on the map),
+    # so the wallpaper, which can't ask for location, uses it too
     global MY_LOCATION
     old = MY_LOCATION or {}
+    if src == "device" and (old.get("src") == "manual" or acc > 1000):
+        return   # a spot you picked yourself wins; rough fixes (Wi-Fi off, IP-based) aren't worth saving
     moved = abs(old.get("lat", 999) - lat) + abs(old.get("lon", 999) - lon)
-    if old.get("src") == "device" and moved < 0.01:   # under ~1 km: nothing to save
+    if old.get("src") == src and moved < 0.01:   # under ~1 km: nothing to save
         return
     near = moved < 0.3   # keep the city name only if we're still in the same area
     MY_LOCATION = {"lat": round(lat, 4), "lon": round(lon, 4), "city": old.get("city", "") if near else "",
-                   "country": old.get("country", "") if near else "", "src": "device", "acc": round(acc)}
+                   "country": old.get("country", "") if near else "", "src": src, "acc": round(acc)}
     SETTINGS["location"] = MY_LOCATION
     with open(SETTINGS_PATH, "w", encoding="utf-8") as f:
         json.dump(SETTINGS, f, indent=2)
@@ -405,6 +411,18 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             d = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length", 0)), 1000)))
+            if d.get("reset"):
+                # forget the saved spot; device location (or the IP lookup) takes over again
+                global MY_LOCATION
+                with lock:
+                    MY_LOCATION = None
+                    SETTINGS.pop("location", None)
+                    with open(SETTINGS_PATH, "w", encoding="utf-8") as f:
+                        json.dump(SETTINGS, f, indent=2)
+                texture_wake.set()
+                self.send_response(204)
+                self.end_headers()
+                return
             lat, lon, acc = float(d["lat"]), float(d["lon"]), float(d.get("acc", 0))
             if not (-90 <= lat <= 90 and -180 <= lon <= 180):
                 raise ValueError
@@ -412,7 +430,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(400)
             return
         with lock:
-            save_device_location(lat, lon, acc)
+            save_device_location(lat, lon, acc, "manual" if d.get("manual") else "device")
         self.send_response(204)
         self.end_headers()
 

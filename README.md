@@ -28,6 +28,36 @@ python3 ping_dashboard.py       # macOS
 
 It opens `http://localhost:8799` in your browser. Use `--no-browser` to run it silently.
 
+## Getting your location right
+
+The wallpaper can't ask for your location itself, so you set it once in a normal browser and the script saves it in `settings.json`. Without this it falls back to an IP lookup, which only knows your internet provider's city (often 100+ km off).
+
+### Option A: right-click your spot (easiest, works everywhere)
+
+1. Start the script and open `http://localhost:8799` in a normal browser (not the wallpaper).
+2. Scroll to zoom in on your area. At whole-Earth zoom one pixel is about 12 km.
+3. **Right-click exactly where you are.** The panel shows *location you picked on the map*.
+4. The wallpaper re-centres on it within a few seconds.
+
+A spot you pick stays until you pick another one, or click **use device location instead** in the panel.
+
+### Option B: use your device location (Wi-Fi based, follows you when you travel)
+
+**macOS**
+1. Open **System Settings → Privacy & Security → Location Services** and turn it on.
+2. In the same list, turn it on for your browser (Safari or Google Chrome).
+3. Open `http://localhost:8799` in that browser and click **Allow** when it asks for your location.
+   - Safari: if it doesn't ask, open **Safari → Settings → Websites → Location → localhost → Allow**.
+   - Chrome: click the icon at the left of the address bar → **Location → Allow**, then reload.
+4. The panel shows *your device location (±… m)*. The wallpaper uses it from then on.
+
+**Windows**
+1. Open **Settings → Privacy & security → Location** and turn on **Location services** and **Let desktop apps access your location**.
+2. Open `http://localhost:8799` in Chrome or Edge and click **Allow** when it asks.
+3. The panel shows *your device location (±… m)*. The wallpaper uses it from then on.
+
+Device fixes rougher than 1 km (for example with Wi-Fi off) are ignored, so they can't overwrite a better saved location.
+
 ## Settings (optional)
 
 Copy `settings.example.json` to `settings.json` and edit it:
@@ -39,7 +69,7 @@ Copy `settings.example.json` to `settings.json` and edit it:
 }
 ```
 
-- **location:** your real location. You normally don't need to set it: open `http://localhost:8799` in a normal browser once and allow location access. The page saves your device location here, and the wallpaper (which can't ask for location) uses it from then on. Without either, it uses an IP lookup, which usually only gives your internet provider's city.
+- **location:** saved here for you by the steps in *Getting your location right*. You can also type it in by hand.
 - **port:** change it if 8799 is already used on your PC.
 
 `settings.json` is in `.gitignore`, so your location is never committed.
