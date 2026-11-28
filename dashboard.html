@@ -336,7 +336,27 @@ function spawnPackets() {
   });
 }
 
+// drawn from animation frames, with a timer as backup: wallpaper hosts (Lively, Plash) can sit behind the
+// desktop where the browser thinks the page is hidden and stops animation frames
+let lastTick = 0;
 function animate() {
+  tick();
+  requestAnimationFrame(animate);
+}
+setInterval(() => { if (performance.now() - lastTick > 80) tick(); }, 40);
+
+// reload when dashboard.html is updated (wallpapers otherwise keep the old page forever)
+let pageVersion = null;
+setInterval(async () => {
+  try {
+    const v = await (await fetch("/version")).text();
+    if (pageVersion && v !== pageVersion) location.reload();
+    pageVersion = v;
+  } catch (e) {}
+}, 30000);
+
+function tick() {
+  lastTick = performance.now();
   const layer = svg.select("g.pk"), now = performance.now();
   packets = packets.filter(p => now < p.start + 2 * p.dur + 900);
   if (!layer.empty() && me) {
@@ -384,7 +404,6 @@ function animate() {
       }
     });
   }
-  requestAnimationFrame(animate);
 }
 
 // ---------- astronomy (low-precision, good to a fraction of a degree) ----------

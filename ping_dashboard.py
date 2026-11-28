@@ -436,7 +436,11 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
-        if self.path.startswith("/data"):
+        if self.path.startswith("/version"):
+            # the page reloads itself when this changes, so wallpapers pick up new versions
+            body = str(os.path.getmtime(HTML_PATH)).encode()
+            ctype = "text/plain"
+        elif self.path.startswith("/data"):
             now = time.time()
             with lock:
                 out = {"me": MY_LOCATION, "router": router,
