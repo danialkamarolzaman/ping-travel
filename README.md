@@ -39,7 +39,7 @@ Copy `settings.example.json` to `settings.json` and edit it:
 }
 ```
 
-- **location:** your real location. Without it, the page asks the browser for your device location, and if that's blocked it uses an IP lookup, which usually only gives your internet provider's city.
+- **location:** your real location. You normally don't need to set it: open `http://localhost:8799` in a normal browser once and allow location access. The page saves your device location here, and the wallpaper (which can't ask for location) uses it from then on. Without either, it uses an IP lookup, which usually only gives your internet provider's city.
 - **port:** change it if 8799 is already used on your PC.
 
 `settings.json` is in `.gitignore`, so your location is never committed.

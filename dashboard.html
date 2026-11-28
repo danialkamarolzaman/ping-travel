@@ -93,10 +93,21 @@ if (navigator.geolocation) {
   navigator.geolocation.watchPosition(p => {
     const moved = !gps || Math.abs(gps.lat - p.coords.latitude) + Math.abs(gps.lon - p.coords.longitude) > 0.01;
     gps = { lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy };
-    if (moved) { rotate = null; baseScale = null; }
+    if (moved) {
+      rotate = null; baseScale = null;
+      // share it with the local script so the wallpaper (which can't ask for location) uses it too
+      fetch("/location", { method: "POST", headers: { "Content-Type": "application/json" },
+                           body: JSON.stringify({ lat: gps.lat, lon: gps.lon, acc: gps.acc }) }).catch(() => {});
+    }
     refresh();
-  }, err => { meSrc = "device location blocked (" + err.message + ") · using saved location"; refresh(); },
+  }, () => { locBlocked = true; refresh(); },
   { enableHighAccuracy: true, maximumAge: 60000 });
+}
+let locBlocked = false;
+function savedLocText(m) {
+  if (m.src === "device") return "saved device location" + (m.city ? " · " + m.city : "");
+  if (m.src === "ip") return `approximate (${m.city || "internet provider's city"}) · open this page in a browser once and allow location`;
+  return "saved location: " + m.city;
 }
 
 const svg = d3.select("#globe");
@@ -126,7 +137,12 @@ async function poll() {
 }
 function refresh() {
   if (gps) { me = { lat: gps.lat, lon: gps.lon, city: "" }; meSrc = `your device location (±${Math.round(gps.acc)} m)`; }
-  else if (state.me) { me = state.me; if (!meSrc) meSrc = "saved location: " + state.me.city; }
+  else if (state.me) {
+    // a location saved by another tab can arrive later: re-centre on it
+    if (!me || me.lat !== state.me.lat || me.lon !== state.me.lon) { rotate = null; baseScale = null; }
+    me = state.me; meSrc = savedLocText(state.me);
+    if (locBlocked && !WALL) meSrc = "location access blocked · " + meSrc;
+  }
   document.getElementById("loc").textContent = "◉ " + meSrc;
   resolvePlaces(); drawList(); drawStatic();
 }

@@ -90,11 +90,27 @@ def find_location():
     try:
         with urllib.request.urlopen("http://ip-api.com/json/?fields=lat,lon,city,country", timeout=8) as r:
             g = json.load(r)
-        MY_LOCATION = {"lat": g["lat"], "lon": g["lon"], "city": g.get("city", ""), "country": g.get("country", "")}
+        MY_LOCATION = {"lat": g["lat"], "lon": g["lon"], "city": g.get("city", ""), "country": g.get("country", ""), "src": "ip"}
     except Exception as e:
         print("could not look up your location:", e)
-        MY_LOCATION = {"lat": 0.0, "lon": 0.0, "city": "unknown", "country": ""}
+        MY_LOCATION = {"lat": 0.0, "lon": 0.0, "city": "unknown", "country": "", "src": "ip"}
     return MY_LOCATION
+
+
+def save_device_location(lat, lon, acc):
+    # a browser tab with location access shares it here, so the wallpaper (no location access) can use it too
+    global MY_LOCATION
+    old = MY_LOCATION or {}
+    moved = abs(old.get("lat", 999) - lat) + abs(old.get("lon", 999) - lon)
+    if old.get("src") == "device" and moved < 0.01:   # under ~1 km: nothing to save
+        return
+    near = moved < 0.3   # keep the city name only if we're still in the same area
+    MY_LOCATION = {"lat": round(lat, 4), "lon": round(lon, 4), "city": old.get("city", "") if near else "",
+                   "country": old.get("country", "") if near else "", "src": "device", "acc": round(acc)}
+    SETTINGS["location"] = MY_LOCATION
+    with open(SETTINGS_PATH, "w", encoding="utf-8") as f:
+        json.dump(SETTINGS, f, indent=2)
+    texture_wake.set()   # fetch the sharp close-up for the new place
 
 
 def mac_connections():
@@ -315,6 +331,7 @@ TEX_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "textures")
 GIBS = "https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&CRS=EPSG:4326"
 STARS_URL = "https://cdn.jsdelivr.net/npm/d3-celestial@0.7.35/data/stars.6.json"
 manifest = {}
+texture_wake = threading.Event()
 
 
 def gibs_get(layer, bbox, w, h, path, when=None):
@@ -342,10 +359,10 @@ def gibs_get(layer, bbox, w, h, path, when=None):
 def texture_loop():
     os.makedirs(TEX_DIR, exist_ok=True)
     world = (-180, -90, 180, 90)
-    me = find_location()
-    lat, lon = me["lat"], me["lon"]
-    region = (round(lon - 20), round(lat - 15), round(lon + 20), round(lat + 15))   # sharp close-up around you
     while True:
+        me = find_location()
+        lat, lon = me["lat"], me["lon"]
+        region = (round(lon - 20), round(lat - 15), round(lon + 20), round(lat + 15))   # sharp close-up around you
         # yesterday (UTC) is the newest complete day of satellite passes
         day = time.strftime("%Y-%m-%d", time.gmtime(time.time() - 86400))
         tex = os.path.join(TEX_DIR, "%s")
@@ -376,10 +393,29 @@ def texture_loop():
                                  "base": "base.jpg", "night": "night.jpg", "day": "day_%s.jpg" % day,
                                  "rbase": "rbase_%d_%d.jpg" % region[:2], "rnight": "rnight_%d_%d.jpg" % region[:2],
                                  "rday": "rday_%d_%d_%s.jpg" % (region[0], region[1], day)}.items() if ok[k]}})
-        time.sleep(3 * 3600)   # check for a new day every 3 hours
+        texture_wake.wait(3 * 3600)   # check for a new day every 3 hours, or sooner if you moved
+        texture_wake.clear()
 
 
 class Handler(BaseHTTPRequestHandler):
+    def do_POST(self):
+        # only the dashboard page itself can send JSON here (other sites would need a CORS preflight we never answer)
+        if self.path != "/location" or self.headers.get("Content-Type") != "application/json":
+            self.send_error(404)
+            return
+        try:
+            d = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length", 0)), 1000)))
+            lat, lon, acc = float(d["lat"]), float(d["lon"]), float(d.get("acc", 0))
+            if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+                raise ValueError
+        except Exception:
+            self.send_error(400)
+            return
+        with lock:
+            save_device_location(lat, lon, acc)
+        self.send_response(204)
+        self.end_headers()
+
     def do_GET(self):
         if self.path.startswith("/tex/"):
             name = os.path.basename(self.path.split("?")[0])
