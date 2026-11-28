@@ -26,7 +26,9 @@ SETTINGS_PATH = os.path.join(HERE, "settings.json")
 SETTINGS = json.load(open(SETTINGS_PATH, encoding="utf-8")) if os.path.exists(SETTINGS_PATH) else {}
 PORT = SETTINGS.get("port", 8799)
 MY_LOCATION = SETTINGS.get("location")   # None = work it out from your public IP at start-up
-NO_WINDOW = 0x08000000
+WINDOWS = sys.platform == "win32"
+MAC = sys.platform == "darwin"
+NO_WINDOW = 0x08000000 if WINDOWS else 0   # hide console windows on Windows
 
 targets = {}          # ip -> {ip, host, procs, ports, seen, hist, geo}
 router = {"ip": None, "hist": []}
@@ -70,6 +72,10 @@ def is_public(ip):
 
 
 def find_gateway():
+    if MAC:
+        # "gateway: 192.168.1.1"
+        m = re.search(r"gateway:\s*(\d+\.\d+\.\d+\.\d+)", run(["route", "-n", "get", "default"]))
+        return m.group(1) if m else None
     # default route line in the routing table: 0.0.0.0  0.0.0.0  <gateway>  <interface>  <metric>
     out = run(["route", "print", "-4", "0.0.0.0"])
     m = re.search(r"^\s*0\.0\.0\.0\s+0\.0\.0\.0\s+(\d+\.\d+\.\d+\.\d+)\s", out, re.M)
@@ -91,8 +97,27 @@ def find_location():
     return MY_LOCATION
 
 
+def mac_connections():
+    # lsof lines: COMMAND PID USER FD TYPE DEVICE SIZE NODE NAME, NAME = local->remote (ESTABLISHED)
+    conns = []
+    for line in run(["lsof", "-nP", "-iTCP", "-sTCP:ESTABLISHED"], timeout=20).splitlines()[1:]:
+        m = re.search(r"->\[?([0-9a-fA-F:.]+?)(?:%\w+)?\]?:(\d+)\s+\(ESTABLISHED\)", line)
+        parts = line.split()
+        if m and len(parts) > 2:
+            conns.append((m.group(1), int(m.group(2)), parts[0].replace("\\x20", " ")))
+    return conns
+
+
 def scan_connections():
     # established TCP connections -> remote ip, port, app name
+    if MAC:
+        found = {}
+        for ip, port, app in mac_connections():
+            if is_public(ip):
+                e = found.setdefault(ip, {"procs": set(), "ports": set()})
+                e["procs"].add(app)
+                e["ports"].add(port)
+        return found
     names = {}
     for row in csv.reader(run(["tasklist", "/fo", "csv", "/nh"]).splitlines()):
         if len(row) > 1:
@@ -150,11 +175,23 @@ def scan_loop():
 
 
 def icmp_ping(ip):
-    out = run(["ping", "-n", "1", "-w", str(TIMEOUT_MS), ip], timeout=TIMEOUT_MS / 1000 + 3)
+    if WINDOWS:
+        cmd = ["ping", "-n", "1", "-w", str(TIMEOUT_MS), ip]
+    elif ":" in ip:
+        cmd = ["ping6", "-c", "1", ip]                       # macOS ping6 has no wait flag; the timeout below covers it
+    elif MAC:
+        cmd = ["ping", "-c", "1", "-W", str(TIMEOUT_MS), ip]   # macOS -W is in milliseconds
+    else:
+        cmd = ["ping", "-c", "1", "-W", str(max(1, TIMEOUT_MS // 1000)), ip]
+    try:
+        out = run(cmd, timeout=TIMEOUT_MS / 1000 + 2)
+    except subprocess.TimeoutExpired:
+        return None
+    # a reply line names the target and has time=12ms / time=12.3 ms / time<1ms in any language
     for line in out.splitlines():
-        m = re.search(r"[=<]\s?(\d+)\s?ms", line)
+        m = re.search(r"[=<]\s?(\d+(?:\.\d+)?)\s?ms", line)
         if m and ip in line:
-            return int(m.group(1))
+            return max(0, round(float(m.group(1))))
     return None
 
 
@@ -238,20 +275,33 @@ def geo_loop():
         time.sleep(4.5)   # ip-api allows 15 batch calls per minute
 
 
-def trace(ip):
-    # real path: tracert hops (public routers only) with their best reply time
-    try:
-        out = run(["tracert", "-d", "-h", "20", "-w", "400", ip], timeout=90)
-    except Exception:
-        out = ""
+def parse_trace(out, ip):
+    # one line per hop: number, then the router address and reply times in either order
     hops = []
     for line in out.splitlines():
-        m = re.match(r"\s*(\d+)\s+(.+?)\s+([0-9a-fA-F:.]+)\s*$", line)
-        if not m or m.group(3) == ip or not is_public(m.group(3)):
+        m = re.match(r"\s*(\d+)\s+(.*)$", line)
+        if not m:
             continue
-        times = [0 if t == "<1" else int(t) for t in re.findall(r"(<1|\d+) ms", m.group(2))]
-        if times:
-            hops.append({"ip": m.group(3), "ms": min(times)})
+        rest = m.group(2)
+        addrs = [a for a in re.findall(r"[0-9a-fA-F:.]+", rest)
+                 if re.fullmatch(r"\d+\.\d+\.\d+\.\d+", a) or (a.count(":") >= 2 and re.search(r"[0-9a-fA-F]", a))]
+        times = [0 if t == "<1" else round(float(t)) for t in re.findall(r"(<1|\d+(?:\.\d+)?)\s?ms", rest)]
+        if addrs and times and addrs[0] != ip and is_public(addrs[0]):
+            hops.append({"ip": addrs[0], "ms": min(times)})
+    return hops
+
+
+def trace(ip):
+    # real path: traceroute hops (public routers only) with their best reply time
+    if WINDOWS:
+        cmd = ["tracert", "-d", "-h", "20", "-w", "400", ip]
+    else:
+        cmd = ["traceroute6" if ":" in ip else "traceroute", "-n", "-m", "20", "-w", "1", "-q", "2", ip]
+    try:
+        out = run(cmd, timeout=90)
+    except Exception:
+        out = ""
+    hops = parse_trace(out, ip)
     with lock:
         if ip in targets:
             targets[ip]["route"] = hops

@@ -1,28 +1,29 @@
 # Ping Travel
 
-A live map of where your internet traffic actually goes. It finds the servers your Windows PC is connected to right now, pings them, traces the real route through each router city and animates every ping on a 3D Earth, using real NASA satellite imagery, the true day/night line and the real sky behind it.
+A live map of where your internet traffic actually goes. It finds the servers your computer (Windows or macOS) is connected to right now, pings them, traces the real route through each router city and animates every ping on a 3D Earth, using real NASA satellite imagery, the true day/night line and the real sky behind it.
 
 Everything is measured from **your own PC and connection**, so each person who runs it sees their own servers, routes and ping times.
 
 ## What it shows
 
-- **Live connections:** every server your PC has an open TCP connection to, grouped and coloured by the app using it (refreshed every 5 s). New connections appear automatically, and closed ones fade out.
+- **Live connections:** every server your computer has an open TCP connection to, grouped and coloured by the app using it (refreshed every 5 s). New connections appear automatically, and closed ones fade out.
 - **Ping:** a normal ping every 3 s, falling back to TCP handshake time for servers that block ping.
-- **Real route:** `tracert` to each server. Router cities come from the router's own name (airport or city codes) or an IP lookup. Any hop a packet couldn't physically reach in its measured time is dropped, because light in fibre covers about 200 km per ms.
+- **Real route:** `tracert` (Windows) or `traceroute` (macOS) to each server. Router cities come from the router's own name (airport or city codes) or an IP lookup. Any hop a packet couldn't physically reach in its measured time is dropped, because light in fibre covers about 200 km per ms.
 - **Server location:** taken from the server's own name, or from an IP lookup if that fits the ping time, or from the last router on the route. Otherwise it is shown as *unknown*. Anycast servers that claim to be in the USA but answer in 20 ms are not placed in the USA.
 - **Earth:** NASA VIIRS true-colour imagery from yesterday (real clouds), a sharper close-up around your location, and NASA Black Marble city lights on the night side.
 - **Day/night and sky:** the Sun's position is calculated for the current time. Stars, the Moon and the planets (Mercury to Saturn) are shown at their real positions and move as the Earth turns.
 
 ## Requirements
 
-- Windows 10 or 11
+- Windows 10/11 or macOS
 - Python 3.9+ (standard library only, no `pip install` needed)
 - An internet connection. The page loads D3 from a CDN, and the satellite images download on first run (about 15 MB).
 
 ## Run it
 
 ```
-python ping_dashboard.py
+python ping_dashboard.py        # Windows
+python3 ping_dashboard.py       # macOS
 ```
 
 It opens `http://localhost:8799` in your browser. Use `--no-browser` to run it silently.
@@ -45,11 +46,38 @@ Copy `settings.example.json` to `settings.json` and edit it:
 
 ## Use it as a live wallpaper
 
+### Windows
+
 1. Install [Lively Wallpaper](https://github.com/rocksdanister/lively) (free and open source, also in the Microsoft Store).
 2. Start the script with the desktop: put a shortcut to `pythonw.exe "path\to\ping_dashboard.py" --no-browser` in `shell:startup`.
 3. In Lively, click **+**, enter the URL `http://localhost:8799/?wallpaper` and set it as your wallpaper.
 
 Wallpaper mode moves the panel to the right, away from desktop icons. To drag or zoom the globe, set Lively's **Wallpaper input** to *Mouse*.
+
+### macOS
+
+1. Install [Plash](https://sindresorhus.com/plash) (free, Mac App Store). It shows a website as your desktop wallpaper.
+2. Start the script at login with a LaunchAgent. Save this as `~/Library/LaunchAgents/com.pingtravel.plist` (fix the path), then run `launchctl load ~/Library/LaunchAgents/com.pingtravel.plist`:
+
+   ```xml
+   <?xml version="1.0" encoding="UTF-8"?>
+   <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+   <plist version="1.0"><dict>
+     <key>Label</key><string>com.pingtravel</string>
+     <key>ProgramArguments</key>
+     <array><string>/usr/bin/python3</string><string>/path/to/ping_dashboard.py</string><string>--no-browser</string></array>
+     <key>RunAtLoad</key><true/>
+     <key>KeepAlive</key><true/>
+   </dict></plist>
+   ```
+3. In Plash, add the website `http://localhost:8799/?wallpaper`.
+
+To drag the globe, use Plash's *Browsing Mode*.
+
+### Platform notes
+
+- **macOS** uses `lsof`, which only lists your own apps' connections. System services show up only if you run the script with `sudo`.
+- **Windows** works in any display language. Connection states fall back to PowerShell when `netstat` output is translated.
 
 ## Privacy
 
