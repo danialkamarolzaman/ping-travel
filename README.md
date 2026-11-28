@@ -115,7 +115,7 @@ The dashboard runs only on your PC (`127.0.0.1`), but it does contact a few outs
 
 - **ip-api.com** (free tier, over HTTP) receives the public IP addresses of the servers you connect to and of routers on the way, to look up their locations. It also sees your own public IP.
 - **NASA GIBS** and **jsDelivr** serve the images, star catalogue and D3 library.
-- Your device location (if you allow it in the browser) stays in the page and is not sent anywhere.
+- Your location (device or picked on the map) is saved only in `settings.json` on your own computer and is never sent anywhere else.
 
 ## Credits
 
