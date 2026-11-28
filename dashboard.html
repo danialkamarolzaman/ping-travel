@@ -238,9 +238,11 @@ const nearSpot = m => ({ x: m.x + 110, y: m.y - 110 });
 
 function drawStatic() {
   const W = innerWidth, H = innerHeight;
-  // zoom to fit the farthest server once; after that only the user's zoom changes it
-  const far = Math.max(0, ...Object.values(places).filter(p => p.pts && !p.near).flatMap(p => p.pts.map(q => km(me, q))));
-  const span = Math.max(500, Math.min(6000, far * 2.2));
+  // zoom to where most servers are (not the farthest one, or nearby pings shrink to a few pixels);
+  // set once, after that only the user's zoom changes it
+  const dists = Object.values(places).filter(p => p.pts && !p.near).map(p => km(me, p)).sort((a, b) => a - b);
+  const typical = d3.quantile(dists, 0.6) || 0;
+  const span = Math.max(900, Math.min(6000, typical * 2.6));
   const fit = Math.min(W, H) / 2 / Math.sin(span / R_EARTH) * 0.85;
   if (baseScale == null && Object.keys(places).length) baseScale = fit;
   proj.translate([WALL ? (W - 360) / 2 : W / 2, H / 2]).scale((baseScale ?? fit) * zoom);
