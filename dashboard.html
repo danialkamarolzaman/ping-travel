@@ -233,19 +233,15 @@ function arcPoint(a, b, f, h) {
   const back = d3.geoDistance(g, [-proj.rotate()[0], -proj.rotate()[1]]) > Math.PI / 2;
   return { x: cx + (x - cx) * lift, y: cy + (y - cy) * lift, back };
 }
-const arcHeight = d => Math.min(0.08, 0.004 + d / R_EARTH * 0.25);
-const nearSpot = m => ({ x: m.x + 110, y: m.y - 110 });
+// arcs rise above the surface; short hops get a tall arc so they stay visible on the whole-Earth view
+const arcHeight = d => Math.min(0.14, 0.05 + d / R_EARTH * 0.3);
+const nearSpot = m => ({ x: m.x + 60, y: m.y - 60 });
 
 function drawStatic() {
-  const W = innerWidth, H = innerHeight;
-  // zoom to where most servers are (not the farthest one, or nearby pings shrink to a few pixels);
-  // set once, after that only the user's zoom changes it
-  const dists = Object.values(places).filter(p => p.pts && !p.near).map(p => km(me, p)).sort((a, b) => a - b);
-  const typical = d3.quantile(dists, 0.6) || 0;
-  const span = Math.max(900, Math.min(6000, typical * 2.6));
-  const fit = Math.min(W, H) / 2 / Math.sin(span / R_EARTH) * 0.85;
-  if (baseScale == null && Object.keys(places).length) baseScale = fit;
-  proj.translate([WALL ? (W - 360) / 2 : W / 2, H / 2]).scale((baseScale ?? fit) * zoom);
+  const W = innerWidth, H = innerHeight, avail = WALL ? W - 360 : W;
+  // whole Earth fits the screen (scroll to zoom in the browser)
+  const fit = Math.min(avail, H) / 2 * 0.86;
+  proj.translate([avail / 2, H / 2]).scale(fit * zoom);
   if (!rotate && me) rotate = [-me.lon, -me.lat];
   if (rotate) proj.rotate(rotate);
 
@@ -379,7 +375,7 @@ function animate() {
         .attr("stroke-width", 3).attr("stroke-linecap", "round").attr("opacity", 0.45 * op).attr("filter", "url(#glow)");
       layer.append("circle").attr("cx", x).attr("cy", y).attr("r", 7).attr("fill", color).attr("opacity", 0.35 * op).attr("filter", "url(#glow)");
       layer.append("circle").attr("cx", x).attr("cy", y).attr("r", 3).attr("fill", lost && t >= 1 ? "var(--bad)" : "#fff").attr("opacity", op);
-      if (tags++ < 8) {   // label only a few at once so the map stays readable
+      if (tags++ < 4) {   // label only a few at once so the map stays readable
         const s = `${label(p.t)} ${txt}`;
         const g = layer.append("g").attr("transform", `translate(${x + 9},${y - 9 - (tags % 4) * 19})`).attr("opacity", op);
         g.append("rect").attr("width", s.length * 5.9 + 16).attr("height", 19).attr("y", -13.5).attr("rx", 9.5)
