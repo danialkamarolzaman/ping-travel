@@ -52,6 +52,7 @@
   /* wallpaper mode (?wallpaper): panel on the right, away from desktop icons; no help box */
   body.wall #list { left: auto; right: 24px; top: 24px; max-height: calc(100vh - 110px); }
   body.wall #help { display: none; }
+  body.wall #globe, body.wall #globe:active { cursor: default; }
   @keyframes pulse { from { transform: scale(1); opacity: 0.9; } to { transform: scale(3.2); opacity: 0; } }
 </style>
 </head>
@@ -113,12 +114,15 @@ function savedLocText(m) {
 const svg = d3.select("#globe");
 const proj = d3.geoOrthographic().clipAngle(90);
 const path = d3.geoPath(proj);
+// wallpaper mode: fixed view centred on you, no drag or zoom
 svg.call(d3.drag().on("drag", ev => {
+  if (WALL) return;
   const k = 0.25 / zoom, r = proj.rotate();
   rotate = [r[0] + ev.dx * k, Math.max(-80, Math.min(80, r[1] - ev.dy * k))];
   interacting(); drawStatic();
 }));
 svg.on("wheel", ev => {
+  if (WALL) return;
   ev.preventDefault();
   zoom = Math.max(0.2, Math.min(8, zoom * (ev.deltaY < 0 ? 1.15 : 1 / 1.15)));
   interacting(); drawStatic();
@@ -242,7 +246,7 @@ function drawStatic() {
   // whole Earth fits the screen (scroll to zoom in the browser)
   const fit = Math.min(avail, H) / 2 * 0.86;
   proj.translate([avail / 2, H / 2]).scale(fit * zoom);
-  if (!rotate && me) rotate = [-me.lon, -me.lat];
+  if ((WALL || !rotate) && me) rotate = [-me.lon, -me.lat];
   if (rotate) proj.rotate(rotate);
 
   svg.selectAll("*").remove();
