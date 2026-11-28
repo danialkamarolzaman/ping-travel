@@ -1,0 +1,9 @@
+# personal settings (your location)
+settings.json
+# downloaded satellite images and star catalogue (re-downloaded automatically)
+textures/
+# local files
+*_backup.html
+run.log
+__pycache__/
+*.pyc

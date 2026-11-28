@@ -1,0 +1,604 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ping travel</title>
+<script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
+<script src="https://cdn.jsdelivr.net/npm/topojson-client@3"></script>
+<style>
+  :root { color-scheme: dark; --text: #eef3fb; --muted: #8a97ab; --faint: #5b6678; --bad: #ff6b6b;
+          --good: #3ddc84; --warn: #ffc24b; --glass: rgba(14, 20, 32, 0.62); --edge: rgba(140, 170, 220, 0.14); }
+  html, body { margin: 0; height: 100%; color: var(--text); overflow: hidden;
+               font: 13px/1.45 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+               background: #02040a; }
+  #stars, #earth { position: fixed; inset: 0; width: 100vw; height: 100vh; }
+  .credit { position: fixed; bottom: 4px; right: 24px; font-size: 10px; color: #5b6678; pointer-events: none; text-align: right; }
+  #globe { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; cursor: grab; }
+  #globe:active { cursor: grabbing; }
+  .card { position: absolute; background: var(--glass); border: 1px solid var(--edge); border-radius: 18px;
+          backdrop-filter: blur(16px) saturate(140%); -webkit-backdrop-filter: blur(16px) saturate(140%);
+          box-shadow: 0 10px 40px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.05); }
+  #list { top: 20px; left: 20px; width: 330px; max-height: calc(100vh - 40px); display: flex; flex-direction: column; }
+  .head { padding: 18px 20px 14px; border-bottom: 1px solid var(--edge); }
+  .eyebrow { font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); display: flex; align-items: center; gap: 8px; }
+  .live { width: 7px; height: 7px; border-radius: 50%; background: var(--good); box-shadow: 0 0 10px var(--good); animation: blink 2s infinite; }
+  .live.off { background: var(--bad); box-shadow: 0 0 10px var(--bad); animation: none; }
+  @keyframes blink { 50% { opacity: 0.35; } }
+  .hero { display: flex; align-items: baseline; gap: 6px; margin: 6px 0 2px; }
+  .hero .num { font-size: 46px; font-weight: 300; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; line-height: 1; }
+  .hero .unit { font-size: 15px; color: var(--muted); }
+  .hero .q { margin-left: auto; font-size: 12px; padding: 3px 10px; border-radius: 99px; border: 1px solid currentColor; }
+  .stats { display: flex; gap: 18px; color: var(--muted); font-size: 12px; margin-top: 8px; }
+  .stats b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+  .loc { color: var(--faint); font-size: 11px; margin-top: 8px; }
+  #rows { overflow-y: auto; padding: 6px 12px 14px; }
+  #rows::-webkit-scrollbar { width: 6px; } #rows::-webkit-scrollbar-thumb { background: #ffffff1a; border-radius: 3px; }
+  .app { margin-top: 10px; }
+  .app-h { display: flex; align-items: center; gap: 9px; font-weight: 600; font-size: 12.5px; padding: 4px 8px; }
+  .app-h .n { margin-left: auto; color: var(--faint); font-weight: 400; font-size: 11px; }
+  .srv { display: grid; grid-template-columns: 1fr auto; padding: 6px 8px 6px 27px; border-radius: 10px; transition: background 0.2s; }
+  .srv:hover { background: rgba(255, 255, 255, 0.04); }
+  .srv .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .srv .where { grid-column: 1 / 3; color: var(--faint); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .srv b { font-variant-numeric: tabular-nums; font-weight: 600; display: flex; align-items: center; gap: 6px; }
+  .srv b i { width: 6px; height: 6px; border-radius: 50%; display: inline-block; }
+  .srv.gone { opacity: 0.35; }
+  .sw { width: 9px; height: 9px; border-radius: 50%; flex: none; box-shadow: 0 0 8px currentColor; }
+  .down { color: var(--bad); }
+  #help { bottom: 20px; right: 20px; padding: 12px 16px; color: var(--muted); font-size: 11.5px; max-width: 300px; line-height: 1.55; }
+  #help b { color: var(--text); font-weight: 600; }
+  .pulse { animation: pulse 2.2s ease-out infinite; transform-box: fill-box; transform-origin: center; }
+  /* wallpaper mode (?wallpaper): panel on the right, away from desktop icons; no help box */
+  body.wall #list { left: auto; right: 24px; top: 24px; max-height: calc(100vh - 110px); }
+  body.wall #help { display: none; }
+  @keyframes pulse { from { transform: scale(1); opacity: 0.9; } to { transform: scale(3.2); opacity: 0; } }
+</style>
+</head>
+<body>
+<canvas id="stars"></canvas>
+<canvas id="earth"></canvas>
+<svg id="globe"></svg>
+<div class="card" id="list">
+  <div class="head">
+    <div class="eyebrow"><span class="live" id="live"></span>Ping travel · <span id="clock">connecting…</span></div>
+    <div class="hero"><span class="num" id="avg">–</span><span class="unit">ms avg</span><span class="q" id="q"></span></div>
+    <div class="stats"><span><b id="nsrv">0</b> servers</span><span><b id="napp">0</b> apps</span><span>router <b id="rt">–</b></span></div>
+    <div class="loc" id="loc"></div>
+  </div>
+  <div id="rows"></div>
+</div>
+<div class="credit" id="credit"></div>
+<div class="card" id="help"><b>Live connections</b> on this PC, coloured by app. Each glowing dot is one ping travelling the real traceroute path and back (slowed down).<br>Drag to spin · scroll to zoom</div>
+
+<script>
+const WALL = new URLSearchParams(location.search).has("wallpaper");
+if (WALL) document.body.classList.add("wall");
+const COLORS = ["#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#0aac23", "#9887ef"];
+const OTHER = "#8a8a8a";
+const R_EARTH = 6371, KM_PER_MS = 200;
+// fallback when a server's looked-up location doesn't fit its ping time: nearest hub that does
+const HUBS = [{ city: "Singapore", country: "Singapore", lat: 1.35, lon: 103.82 },
+              { city: "Kuala Lumpur", country: "Malaysia", lat: 3.14, lon: 101.69 },
+              { city: "Jakarta", country: "Indonesia", lat: -6.21, lon: 106.85 },
+              { city: "Bangkok", country: "Thailand", lat: 13.75, lon: 100.50 },
+              { city: "Hong Kong", country: "Hong Kong", lat: 22.32, lon: 114.17 },
+              { city: "Tokyo", country: "Japan", lat: 35.68, lon: 139.69 }];
+let state = { me: null, router: { hist: [] }, targets: [] };
+let me = null, meSrc = "", gps = null;
+let land = null, rotate = null, zoom = 1, baseScale = null, places = {}, packets = [], seen = {}, appSlot = {};
+
+// your real location from Windows / browser location (stays on this PC)
+if (navigator.geolocation) {
+  navigator.geolocation.watchPosition(p => {
+    const moved = !gps || Math.abs(gps.lat - p.coords.latitude) + Math.abs(gps.lon - p.coords.longitude) > 0.01;
+    gps = { lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy };
+    if (moved) { rotate = null; baseScale = null; }
+    refresh();
+  }, err => { meSrc = "device location blocked (" + err.message + ") · using saved location"; refresh(); },
+  { enableHighAccuracy: true, maximumAge: 60000 });
+}
+
+const svg = d3.select("#globe");
+const proj = d3.geoOrthographic().clipAngle(90);
+const path = d3.geoPath(proj);
+svg.call(d3.drag().on("drag", ev => {
+  const k = 0.25 / zoom, r = proj.rotate();
+  rotate = [r[0] + ev.dx * k, Math.max(-80, Math.min(80, r[1] - ev.dy * k))];
+  interacting(); drawStatic();
+}));
+svg.on("wheel", ev => {
+  ev.preventDefault();
+  zoom = Math.max(0.2, Math.min(8, zoom * (ev.deltaY < 0 ? 1.15 : 1 / 1.15)));
+  interacting(); drawStatic();
+}, { passive: false });
+
+async function poll() {
+  try {
+    state = await (await fetch("/data")).json();
+    document.getElementById("clock").textContent = new Date().toLocaleTimeString();
+    document.getElementById("live").classList.remove("off");
+  } catch (e) {
+    document.getElementById("clock").textContent = "lost connection to ping_dashboard.py";
+    document.getElementById("live").classList.add("off");
+  }
+  refresh(); spawnPackets();
+}
+function refresh() {
+  if (gps) { me = { lat: gps.lat, lon: gps.lon, city: "" }; meSrc = `your device location (±${Math.round(gps.acc)} m)`; }
+  else if (state.me) { me = state.me; if (!meSrc) meSrc = "saved location: " + state.me.city; }
+  document.getElementById("loc").textContent = "◉ " + meSrc;
+  resolvePlaces(); drawList(); drawStatic();
+}
+
+const km = (a, b) => d3.geoDistance([a.lon, a.lat], [b.lon, b.lat]) * R_EARTH;
+const fmtKm = k => k >= 1000 ? (k / 1000).toFixed(1) + "k km" : Math.round(k) + " km";
+function stats(h) {
+  const ok = h.filter(p => p[1] != null).map(p => p[1]);
+  return { last: h.length ? h[h.length - 1][1] : undefined, n: h.length, min: ok.length ? Math.min(...ok) : null };
+}
+const appOf = t => t.procs[0] || "?";
+function colorOf(app) {
+  if (!(app in appSlot)) appSlot[app] = Object.keys(appSlot).length;   // fixed by first-seen order
+  return appSlot[app] < COLORS.length ? COLORS[appSlot[app]] : OTHER;
+}
+function label(t) {
+  const org = t.geo && t.geo.org ? t.geo.org.replace(/,? (Inc|LLC|Ltd|Corporation|Corp)\.?$/i, "") : "";
+  const host = t.host ? t.host.split(".").slice(-2).join(".") : "";
+  return org || host || t.ip;
+}
+
+// real path: traceroute hops that fit the speed of light, then the server itself
+const fits = (g, ms) => ms == null || km(me, g) <= ms / 2 * KM_PER_MS + 300;
+function resolvePlaces() {
+  if (!me) return;
+  places = {};
+  state.targets.forEach(t => {
+    const g = t.geo, s = stats(t.hist);
+    const pts = [{ lat: me.lat, lon: me.lon, city: "You" }];
+    const add = p => { if (km(pts[pts.length - 1], p) > 30) pts.push(p); };
+    // keep a hop only if the whole path up to it could be travelled in that hop's reply time
+    const pathTo = p => d3.sum(pts.slice(1), (q, k) => km(pts[k], q)) + km(pts[pts.length - 1], p);
+    (t.route || []).forEach(h => {
+      const hg = h.geo;
+      if (hg && hg.lat != null && pathTo(hg) <= h.ms / 2 * KM_PER_MS + 300) add({ lat: hg.lat, lon: hg.lon, city: hg.city, hop: true });
+    });
+    let dest = null, how = "";
+    if (g && g.lat != null && g.src === "server name") { dest = g; how = "server name"; }
+    else if (g && g.lat != null && fits(g, s.min)) { dest = g; how = "ip lookup"; }
+    else if (pts.length > 1) { dest = pts[pts.length - 1]; how = "last router on route"; }
+    if (!dest) {
+      places[t.ip] = { unknown: true, note: t.route ? `location unknown · within ${s.min == null ? "?" : fmtKm(s.min / 2 * KM_PER_MS)}` : "tracing route…" };
+      return;
+    }
+    add({ lat: dest.lat, lon: dest.lon, city: dest.city });
+    const last = pts[pts.length - 1];
+    if (last.hop) last.hop = false;
+    const total = d3.sum(pts.slice(1), (p, k) => km(pts[k], p));
+    const via = pts.slice(1, -1).map(p => p.city).filter((c, k, a) => c !== a[k - 1]);
+    places[t.ip] = { lat: dest.lat, lon: dest.lon, city: dest.city, pts, total, near: total < 50,
+                     note: `${dest.city} · ${fmtKm(total)} path${via.length ? " via " + via.join(" → ") : ""}${t.route ? "" : " · tracing…"}` };
+  });
+}
+
+function quality(ms) {
+  if (ms == null) return { label: "", color: "var(--muted)" };
+  return ms < 50 ? { label: "Excellent", color: "var(--good)" } : ms < 120 ? { label: "Good", color: "var(--warn)" } : { label: "Slow", color: "var(--bad)" };
+}
+
+function drawList() {
+  const groups = d3.groups(state.targets, appOf).sort((a, b) => b[1].length - a[1].length);
+  const rs = stats(state.router.hist || []);
+  const live = state.targets.filter(t => t.active), lasts = live.map(t => stats(t.hist).last).filter(v => v != null);
+  const avg = lasts.length ? d3.mean(lasts) : null, q = quality(avg);
+  document.getElementById("avg").textContent = avg == null ? "–" : Math.round(avg);
+  const qe = document.getElementById("q");
+  qe.textContent = avg == null ? "" : q.label; qe.style.color = q.color; qe.style.display = avg == null ? "none" : "";
+  document.getElementById("nsrv").textContent = live.length;
+  document.getElementById("napp").textContent = new Set(live.map(appOf)).size;
+  document.getElementById("rt").textContent = rs.last == null ? "–" : rs.last + " ms";
+  let html = groups.map(([app, ts]) => `<div class="app">
+    <div class="app-h"><span class="sw" style="background:${colorOf(app)};color:${colorOf(app)}"></span>${app}<span class="n">${ts.length} server${ts.length > 1 ? "s" : ""}</span></div>
+    ${ts.map(t => {
+      const s = stats(t.hist), p = places[t.ip];
+      const cur = s.last == null ? (s.n ? `<span class="down">no reply</span>` : "…") : `<i style="background:${quality(s.last).color}"></i>${s.last} ms`;
+      return `<div class="srv ${t.active ? "" : "gone"}" title="${t.ip} ${t.host} · ports ${t.ports.join(",")}">
+        <span class="name">${label(t)}</span><b>${cur}</b>
+        <span class="where">${t.active ? "" : "closed · "}${p ? p.note : t.geo ? "location unknown" : "locating…"}</span></div>`;
+    }).join("")}</div>`).join("");
+  document.getElementById("rows").innerHTML = html;
+}
+
+// point on the great circle, lifted above the surface (h = fraction of Earth radius)
+function arcPoint(a, b, f, h) {
+  const g = d3.geoInterpolate(a, b)(f);
+  const [x, y] = proj(g), [cx, cy] = proj.translate();
+  const lift = 1 + h * Math.sin(Math.PI * f);
+  const back = d3.geoDistance(g, [-proj.rotate()[0], -proj.rotate()[1]]) > Math.PI / 2;
+  return { x: cx + (x - cx) * lift, y: cy + (y - cy) * lift, back };
+}
+const arcHeight = d => Math.min(0.08, 0.004 + d / R_EARTH * 0.25);
+const nearSpot = m => ({ x: m.x + 110, y: m.y - 110 });
+
+function drawStatic() {
+  const W = innerWidth, H = innerHeight;
+  // zoom to fit the farthest server once; after that only the user's zoom changes it
+  const far = Math.max(0, ...Object.values(places).filter(p => p.pts && !p.near).flatMap(p => p.pts.map(q => km(me, q))));
+  const span = Math.max(500, Math.min(6000, far * 2.2));
+  const fit = Math.min(W, H) / 2 / Math.sin(span / R_EARTH) * 0.85;
+  if (baseScale == null && Object.keys(places).length) baseScale = fit;
+  proj.translate([WALL ? (W - 360) / 2 : W / 2, H / 2]).scale((baseScale ?? fit) * zoom);
+  if (!rotate && me) rotate = [-me.lon, -me.lat];
+  if (rotate) proj.rotate(rotate);
+
+  svg.selectAll("*").remove();
+  const defs = svg.append("defs"), [cx, cy] = proj.translate(), R = proj.scale();
+  const grad = (id, stops, attrs) => {
+    const g = defs.append("radialGradient").attr("id", id).attr("gradientUnits", "userSpaceOnUse");
+    Object.entries(attrs).forEach(([k, v]) => g.attr(k, v));
+    stops.forEach(([o, c, a]) => g.append("stop").attr("offset", o).attr("stop-color", c).attr("stop-opacity", a));
+  };
+  grad("atmo", [["0.86", "#5fb0ff", 0], ["0.875", "#5fb0ff", 0.55], ["0.93", "#3d8cff", 0.18], ["1", "#3d8cff", 0]], { cx, cy, r: R * 1.16 });
+  grad("ocean", [["0", "#10294a", 1], ["0.7", "#0a1a31", 1], ["1", "#050d1c", 1]], { cx: cx - R * 0.3, cy: cy - R * 0.35, r: R * 1.5 });
+  grad("shade", [["0", "#ffffff", 0.06], ["0.6", "#000000", 0], ["1", "#000000", 0.55]], { cx: cx - R * 0.35, cy: cy - R * 0.4, r: R * 1.6 });
+  const glow = defs.append("filter").attr("id", "glow").attr("x", "-50%").attr("y", "-50%").attr("width", "200%").attr("height", "200%");
+  glow.append("feGaussianBlur").attr("stdDeviation", 3).attr("result", "b");
+  const mg = glow.append("feMerge"); mg.append("feMergeNode").attr("in", "b"); mg.append("feMergeNode").attr("in", "SourceGraphic");
+  svg.append("circle").attr("cx", cx).attr("cy", cy).attr("r", R * 1.16).attr("fill", "url(#atmo)").attr("pointer-events", "none");
+  svg.append("path").datum({ type: "Sphere" }).attr("d", path).attr("fill", "transparent").attr("stroke", "#7fb6ff").attr("stroke-opacity", 0.35);
+  renderEarth(); drawSky();
+  if (!me) return;
+
+  const from = [me.lon, me.lat], cities = {}, near = [];
+  const hopCities = {};
+  state.targets.forEach(t => {
+    const p = places[t.ip];
+    if (!p || p.unknown) return;
+    if (p.near) { near.push(p); return; }
+    for (let k = 1; k < p.pts.length; k++) {
+      const a = [p.pts[k - 1].lon, p.pts[k - 1].lat], b = [p.pts[k].lon, p.pts[k].lat], d = km(p.pts[k - 1], p.pts[k]);
+      const seg = d3.range(0, 1.001, 0.04).map(f => arcPoint(a, b, f, arcHeight(d))).filter(q => !q.back);
+      svg.append("path").attr("d", d3.line().x(q => q.x).y(q => q.y)(seg)).attr("fill", "none")
+        .attr("stroke", colorOf(appOf(t))).attr("stroke-width", 1.6).attr("stroke-linecap", "round")
+        .attr("opacity", t.active ? 0.6 : 0.12).attr("filter", t.active ? "url(#glow)" : null);
+      if (p.pts[k].hop) hopCities[p.pts[k].city] = b;
+    }
+    (cities[p.city] = cities[p.city] || { to: [p.lon, p.lat], n: 0 }).n++;
+  });
+  Object.entries(hopCities).forEach(([city, to]) => {
+    if (cities[city]) return;
+    const q = arcPoint(to, to, 0, 0);
+    if (q.back) return;
+    svg.append("circle").attr("cx", q.x).attr("cy", q.y).attr("r", 3).attr("fill", "#8a97ab").attr("stroke", "#060a14").attr("stroke-width", 1.5);
+    halo(q.x + 8, q.y + 4, city + " · router", 10.5, "var(--muted)", 400);
+  });
+  // keep city labels from overlapping: You label first, then push others down
+  const mYou = arcPoint(from, from, 0, 0), placed = [{ x: mYou.x - 120, y: mYou.y + 22 }, { x: mYou.x + 12, y: mYou.y + 4 }];
+  const spot = (x, y) => {
+    while (placed.some(p => Math.abs(p.x - x) < 120 && Math.abs(p.y - y) < 30)) y += 30;
+    placed.push({ x, y });
+    return y;
+  };
+  Object.entries(cities).sort((a, b) => arcPoint(a[1].to, a[1].to, 0, 0).y - arcPoint(b[1].to, b[1].to, 0, 0).y).forEach(([city, c]) => {
+    const q = arcPoint(c.to, c.to, 0, 0);
+    if (q.back) return;
+    svg.append("circle").attr("cx", q.x).attr("cy", q.y).attr("r", 10).attr("fill", "#ffffff").attr("opacity", 0.08);
+    svg.append("circle").attr("cx", q.x).attr("cy", q.y).attr("r", 4.5).attr("fill", "#fff").attr("filter", "url(#glow)");
+    const ly = spot(q.x + 12, q.y + 4);
+    if (ly !== q.y + 4) svg.append("line").attr("x1", q.x).attr("y1", q.y).attr("x2", q.x + 10).attr("y2", ly - 4).attr("stroke", "#ffffff40");
+    halo(q.x + 12, ly, city, 12.5, "var(--text)", 600);
+    halo(q.x + 12, ly + 14, `${c.n} server${c.n > 1 ? "s" : ""}`, 10.5, "var(--muted)", 400);
+  });
+  const m = arcPoint(from, from, 0, 0);
+  if (near.length) {
+    const d = nearSpot(m), dist = Math.max(...near.map(p => km(me, p)));
+    svg.append("line").attr("x1", m.x).attr("y1", m.y).attr("x2", d.x).attr("y2", d.y).attr("stroke", "#ffffff40").attr("stroke-dasharray", "3 4");
+    svg.append("rect").attr("x", d.x - 5).attr("y", d.y - 5).attr("width", 10).attr("height", 10).attr("rx", 3).attr("fill", "#fff").attr("filter", "url(#glow)");
+    halo(d.x + 12, d.y + 4, `Nearby · ${near[0].city}`, 12.5, "var(--text)", 600);
+    halo(d.x + 12, d.y + 18, `${near.length} server${near.length > 1 ? "s" : ""} · ≤${Math.max(1, Math.round(dist))} km (enlarged)`, 10.5, "var(--muted)", 400);
+  }
+  svg.append("circle").attr("class", "pulse").attr("cx", m.x).attr("cy", m.y).attr("r", 7).attr("fill", "none").attr("stroke", "#ffcf5a").attr("stroke-width", 1.5);
+  svg.append("circle").attr("cx", m.x).attr("cy", m.y).attr("r", 6).attr("fill", "#ffcf5a").attr("filter", "url(#glow)");
+  halo(m.x - 12, m.y + 22, me.city ? "You · " + me.city : "You", 12.5, "#ffcf5a", 600, "end");
+  svg.append("g").attr("class", "pk");
+}
+
+// text with a dark outline so it reads on any background
+function halo(x, y, txt, size, color, weight, anchor = "start") {
+  svg.append("text").attr("x", x).attr("y", y).attr("text-anchor", anchor).attr("font-size", size).attr("font-weight", weight)
+    .attr("fill", color).attr("stroke", "#050912").attr("stroke-width", 3.5).attr("stroke-linejoin", "round").attr("paint-order", "stroke").text(txt);
+}
+
+function spawnPackets() {
+  const now = performance.now();
+  state.targets.forEach(t => {
+    const last = t.hist[t.hist.length - 1];
+    if (!t.active || !last || seen[t.ip] === last[0]) return;
+    const first = seen[t.ip] === undefined;
+    seen[t.ip] = last[0];
+    if (first || !places[t.ip] || places[t.ip].unknown) return;
+    const dur = Math.max(600, Math.min(1500, (last[1] ?? 600) * 30));   // slowed down to be visible
+    packets.push({ t, ms: last[1], start: now + Math.random() * 1500, dur });
+  });
+}
+
+function animate() {
+  const layer = svg.select("g.pk"), now = performance.now();
+  packets = packets.filter(p => now < p.start + 2 * p.dur + 900);
+  if (!layer.empty() && me) {
+    layer.selectAll("*").remove();
+    const from = [me.lon, me.lat], m = arcPoint(from, from, 0, 0);
+    let tags = 0;
+    packets.forEach((p, k) => {
+      const pl = places[p.t.ip];
+      if (!pl || now < p.start) return;
+      const t = (now - p.start) / p.dur, lost = p.ms == null, color = colorOf(appOf(p.t));
+      let f, txt, op = 1;
+      if (t < 1) { f = t; txt = "→ ping"; }
+      else if (!lost && t < 2) { f = 2 - t; txt = `← ${p.ms} ms`; }
+      else if (lost) { f = 1; txt = "✕ no reply"; op = Math.max(0, 1 - (t - 1) * 1.2); }
+      else { f = 0; txt = `✓ ${p.ms} ms`; op = Math.max(0, 1 - (t - 2) * 1.2); }
+      let x, y;
+      if (pl.near) {
+        const d = nearSpot(m), bend = 20 + (k % 5) * 10;
+        x = m.x + (d.x - m.x) * f + bend * Math.sin(Math.PI * f) * 0.7;
+        y = m.y + (d.y - m.y) * f + bend * Math.sin(Math.PI * f) * 0.7;
+      } else {
+        // walk along the hop chain by distance
+        let want = f * pl.total, k = 1, d = 0;
+        for (; k < pl.pts.length - 1; k++) {
+          d = km(pl.pts[k - 1], pl.pts[k]);
+          if (want <= d) break;
+          want -= d;
+        }
+        d = km(pl.pts[k - 1], pl.pts[k]);
+        const q = arcPoint([pl.pts[k - 1].lon, pl.pts[k - 1].lat], [pl.pts[k].lon, pl.pts[k].lat], d ? Math.min(1, want / d) : 1, arcHeight(d));
+        if (q.back) return;
+        x = q.x; y = q.y;
+      }
+      const trail = p.trail = (p.trail || []).concat([[x, y]]).slice(-9);
+      layer.append("path").attr("d", d3.line().curve(d3.curveCatmullRom)(trail)).attr("fill", "none").attr("stroke", color)
+        .attr("stroke-width", 3).attr("stroke-linecap", "round").attr("opacity", 0.45 * op).attr("filter", "url(#glow)");
+      layer.append("circle").attr("cx", x).attr("cy", y).attr("r", 7).attr("fill", color).attr("opacity", 0.35 * op).attr("filter", "url(#glow)");
+      layer.append("circle").attr("cx", x).attr("cy", y).attr("r", 3).attr("fill", lost && t >= 1 ? "var(--bad)" : "#fff").attr("opacity", op);
+      if (tags++ < 8) {   // label only a few at once so the map stays readable
+        const s = `${label(p.t)} ${txt}`;
+        const g = layer.append("g").attr("transform", `translate(${x + 9},${y - 9 - (tags % 4) * 19})`).attr("opacity", op);
+        g.append("rect").attr("width", s.length * 5.9 + 16).attr("height", 19).attr("y", -13.5).attr("rx", 9.5)
+          .attr("fill", "rgba(8,13,24,0.82)").attr("stroke", color).attr("stroke-opacity", 0.7);
+        g.append("text").attr("x", 8).attr("fill", "var(--text)").attr("font-size", 10.5).text(s);
+      }
+    });
+  }
+  requestAnimationFrame(animate);
+}
+
+// ---------- astronomy (low-precision, good to a fraction of a degree) ----------
+const D2R = Math.PI / 180;
+function astro(date) {
+  const d = date.getTime() / 86400000 + 2440587.5 - 2451545.0;
+  const g = (357.529 + 0.98560028 * d) * D2R, q = 280.459 + 0.98564736 * d;
+  const L = (q + 1.915 * Math.sin(g) + 0.020 * Math.sin(2 * g)) * D2R, eps = (23.439 - 0.00000036 * d) * D2R;
+  return { d, eps, gmst: ((280.46061837 + 360.98564736629 * d) % 360 + 360) % 360,
+           sunRa: Math.atan2(Math.cos(eps) * Math.sin(L), Math.cos(L)) / D2R, sunDec: Math.asin(Math.sin(eps) * Math.sin(L)) / D2R };
+}
+// sky direction (RA/Dec, degrees) -> Earth-fixed unit vector
+function cel(ra, dec, gmst) {
+  const lo = (ra - gmst) * D2R, la = dec * D2R;
+  return [Math.cos(la) * Math.cos(lo), Math.cos(la) * Math.sin(lo), Math.sin(la)];
+}
+function eclToRaDec(x, y, z, eps) {
+  const ye = y * Math.cos(eps) - z * Math.sin(eps), ze = y * Math.sin(eps) + z * Math.cos(eps);
+  return [Math.atan2(ye, x) / D2R, Math.atan2(ze, Math.hypot(x, ye)) / D2R];
+}
+// JPL approximate Keplerian elements (J2000 + rate per century): a, e, I, L, long.peri, long.node
+const ORB = {
+  Mercury: [[0.38709927, 0.20563593, 7.00497902, 252.2503235, 77.45779628, 48.33076593], [0.00000037, 0.00001906, -0.00594749, 149472.67411175, 0.16047689, -0.12534081]],
+  Venus: [[0.72333566, 0.00677672, 3.39467605, 181.9790995, 131.60246718, 76.67984255], [0.0000039, -0.00004107, -0.0007889, 58517.81538729, 0.00268329, -0.27769418]],
+  Earth: [[1.00000261, 0.01671123, -0.00001531, 100.46457166, 102.93768193, 0], [0.00000562, -0.00004392, -0.01294668, 35999.37244981, 0.32327364, 0]],
+  Mars: [[1.52371034, 0.0933941, 1.84969142, -4.55343205, -23.94362959, 49.55953891], [0.00001847, 0.00007882, -0.00813131, 19140.30268499, 0.44441088, -0.29257343]],
+  Jupiter: [[5.202887, 0.04838624, 1.30439695, 34.39644051, 14.72847983, 100.47390909], [-0.00011607, -0.00013253, -0.00183714, 3034.74612775, 0.21252668, 0.20469106]],
+  Saturn: [[9.53667594, 0.05386179, 2.48599187, 49.95424423, 92.59887831, 113.66242448], [-0.0012506, -0.00050991, 0.00193609, 1222.49362201, -0.41897216, -0.28867794]],
+};
+function helio(name, T) {
+  const [a, e, I, L, wb, Om] = ORB[name][0].map((v, k) => v + ORB[name][1][k] * T);
+  const w = (wb - Om) * D2R, O = Om * D2R, inc = I * D2R;
+  const M = ((L - wb) % 360) * D2R;
+  let E = M;
+  for (let k = 0; k < 8; k++) E -= (E - e * Math.sin(E) - M) / (1 - e * Math.cos(E));
+  const xp = a * (Math.cos(E) - e), yp = a * Math.sqrt(1 - e * e) * Math.sin(E);
+  const cw = Math.cos(w), sw = Math.sin(w), cO = Math.cos(O), sO = Math.sin(O), cI = Math.cos(inc), sI = Math.sin(inc);
+  return [(cw * cO - sw * sO * cI) * xp + (-sw * cO - cw * sO * cI) * yp,
+          (cw * sO + sw * cO * cI) * xp + (-sw * sO + cw * cO * cI) * yp,
+          (sw * sI) * xp + (cw * sI) * yp];
+}
+function bodies(A) {
+  const T = A.d / 36525, E = helio("Earth", T), out = [];
+  ["Mercury", "Venus", "Mars", "Jupiter", "Saturn"].forEach(n => {
+    const P = helio(n, T), [ra, dec] = eclToRaDec(P[0] - E[0], P[1] - E[1], P[2] - E[2], A.eps);
+    out.push({ name: n, ra, dec });
+  });
+  const d = A.d, Lm = (218.316 + 13.176396 * d) * D2R, Mm = (134.963 + 13.064993 * d) * D2R, Fm = (93.272 + 13.22935 * d) * D2R;
+  const lon = Lm + 6.289 * D2R * Math.sin(Mm), lat = 5.128 * D2R * Math.sin(Fm);
+  const [ra, dec] = eclToRaDec(Math.cos(lat) * Math.cos(lon), Math.cos(lat) * Math.sin(lon), Math.sin(lat), A.eps);
+  out.push({ name: "Moon", ra, dec });
+  return out;
+}
+const PLANET_COLOR = { Mercury: "#c9b8a6", Venus: "#fff3d6", Mars: "#ff8a5c", Jupiter: "#f3d9b1", Saturn: "#e8d49a", Moon: "#e9eef7" };
+
+// camera basis for the current view centre: ex = east, ey = north, ez = out of the screen
+function basis() {
+  const r = proj.rotate(), lo = -r[0] * D2R, la = -r[1] * D2R;
+  return { ez: [Math.cos(la) * Math.cos(lo), Math.cos(la) * Math.sin(lo), Math.sin(la)],
+           ex: [-Math.sin(lo), Math.cos(lo), 0],
+           ey: [-Math.sin(la) * Math.cos(lo), -Math.sin(la) * Math.sin(lo), Math.cos(la)] };
+}
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+
+// ---------- real sky behind the Earth ----------
+let starCat = null, skyKey = "";
+function bvColor(bv) {
+  bv = +bv;
+  return bv < 0 ? "#9bb0ff" : bv < 0.3 ? "#cad7ff" : bv < 0.6 ? "#f8f7ff" : bv < 1.0 ? "#fff4e8" : bv < 1.4 ? "#ffd2a1" : "#ffb46b";
+}
+function drawSky(force) {
+  const W = innerWidth, H = innerHeight, A = astro(new Date());
+  const key = [W, H, proj.rotate().map(v => v.toFixed(2)), Math.floor(A.gmst * 4), !!starCat].join("|");
+  if (!force && key === skyKey) return;
+  skyKey = key;
+  const c = document.getElementById("stars"), x = c.getContext("2d"), dpr = devicePixelRatio || 1;
+  if (c.width !== W * dpr) { c.width = W * dpr; c.height = H * dpr; }
+  x.setTransform(dpr, 0, 0, dpr, 0, 0);
+  x.clearRect(0, 0, W, H);
+  const B = basis(), [cx, cy] = proj.translate(), F = (W / 2) / Math.tan(38 * D2R);
+  const fwd = B.ez.map(v => -v);    // we look at the Earth, so the sky behind it is the opposite way
+  const place = v => { const z = dot(v, fwd); return z > 0.05 ? [cx + dot(v, B.ex) / z * F, cy - dot(v, B.ey) / z * F] : null; };
+  if (starCat) starCat.forEach(st => {
+    const p = place(cel(st.ra, st.dec, A.gmst));
+    if (!p || p[0] < -5 || p[0] > W + 5 || p[1] < -5 || p[1] > H + 5) return;
+    x.globalAlpha = Math.max(0.12, Math.min(1, 1.25 - st.mag / 6.2));
+    x.fillStyle = st.col;
+    x.beginPath(); x.arc(p[0], p[1], Math.max(0.35, 2.3 - st.mag * 0.36), 0, 7); x.fill();
+  });
+  x.globalAlpha = 1;
+  // the Sun, if it's in this part of the sky
+  const sp = place(cel(A.sunRa, A.sunDec, A.gmst));
+  if (sp) {
+    const g = x.createRadialGradient(sp[0], sp[1], 0, sp[0], sp[1], 90);
+    g.addColorStop(0, "rgba(255,250,235,1)"); g.addColorStop(0.08, "rgba(255,236,190,0.9)"); g.addColorStop(1, "rgba(255,200,120,0)");
+    x.fillStyle = g; x.beginPath(); x.arc(sp[0], sp[1], 90, 0, 7); x.fill();
+    skyLabel(x, sp[0], sp[1] + 26, "Sun");
+  }
+  bodies(A).forEach(b => {
+    const p = place(cel(b.ra, b.dec, A.gmst));
+    if (!p) return;
+    const r = b.name === "Moon" ? 6 : b.name === "Venus" || b.name === "Jupiter" ? 2.8 : 2.2;
+    x.fillStyle = PLANET_COLOR[b.name]; x.shadowColor = PLANET_COLOR[b.name]; x.shadowBlur = 10;
+    x.beginPath(); x.arc(p[0], p[1], r, 0, 7); x.fill(); x.shadowBlur = 0;
+    skyLabel(x, p[0] + r + 5, p[1] + 4, b.name);
+  });
+}
+function skyLabel(x, px, py, txt) {
+  x.font = "11px 'Segoe UI', sans-serif"; x.fillStyle = "rgba(170,185,210,0.75)"; x.fillText(txt, px, py);
+}
+fetch("/tex/stars.json").then(r => r.ok ? r.json() : null).then(j => {
+  if (!j) return;
+  starCat = j.features.filter(f => f.properties.mag < 6).map(f => ({
+    ra: f.geometry.coordinates[0], dec: f.geometry.coordinates[1], mag: f.properties.mag, col: bvColor(f.properties.bv) }));
+  drawSky(true);
+}).catch(() => {});
+
+// ---------- satellite Earth with the real day/night line ----------
+const TEX = {};
+let texInfo = null, earthKey = "", earthImg = null, fastUntil = 0;
+function loadImage(file) {
+  return new Promise((ok, bad) => {
+    const img = new Image();
+    img.onload = () => {
+      const c = document.createElement("canvas"); c.width = img.width; c.height = img.height;
+      const x = c.getContext("2d", { willReadFrequently: true }); x.drawImage(img, 0, 0);
+      ok({ file, w: img.width, h: img.height, d: x.getImageData(0, 0, img.width, img.height).data });
+    };
+    img.onerror = bad; img.src = "/tex/" + file;
+  });
+}
+async function loadTextures() {
+  try {
+    const m = await (await fetch("/tex/manifest.json")).json();
+    if (!m.files) return;
+    texInfo = m;
+    for (const [k, f] of Object.entries(m.files)) {
+      if (TEX[k] && TEX[k].file === f) continue;
+      TEX[k] = await loadImage(f);
+      earthKey = ""; renderEarth();
+    }
+    document.getElementById("credit").textContent =
+      `Satellite image: NASA VIIRS ${m.date} · night lights: NASA Black Marble · day/night and sky for ${new Date().toLocaleString()}`;
+  } catch (e) {}
+}
+loadTextures();
+setInterval(loadTextures, 10 * 60 * 1000);
+
+function renderEarth() {
+  const W = innerWidth, H = innerHeight, A = astro(new Date());
+  const fast = performance.now() < fastUntil, k = fast ? 0.5 : 1;
+  const key = [W, H, k, proj.scale().toFixed(1), proj.rotate().map(v => v.toFixed(2)), Math.floor(A.d * 1440), Object.keys(TEX).join()].join("|");
+  if (key === earthKey) return;
+  earthKey = key;
+  const c = document.getElementById("earth"), cw = Math.round(W * k), ch = Math.round(H * k);
+  if (c.width !== cw || c.height !== ch) { c.width = cw; c.height = ch; earthImg = null; }
+  const ctx = c.getContext("2d");
+  if (!earthImg) earthImg = ctx.createImageData(cw, ch);
+  const out = earthImg.data;
+  out.fill(0);
+  const [cx, cy] = proj.translate(), R = proj.scale(), B = basis();
+  const S = cel(A.sunRa, A.sunDec, A.gmst);
+  const reg = texInfo && TEX.rday ? texInfo.region : null;
+  const day = TEX.day, base = TEX.base, night = TEX.night, rday = TEX.rday, rbase = TEX.rbase, rnight = TEX.rnight;
+  const px = (t, lon, lat, w0, s0, e0, n0) => {
+    let u = ((lon - w0) / (e0 - w0) * t.w) | 0, v = ((n0 - lat) / (n0 - s0) * t.h) | 0;
+    if (u >= t.w) u = t.w - 1; if (v >= t.h) v = t.h - 1; if (u < 0) u = 0; if (v < 0) v = 0;
+    return (v * t.w + u) * 4;
+  };
+  for (let y = 0; y < ch; y++) {
+    const Y = -((y + 0.5) / k - cy) / R;
+    if (Y <= -1 || Y >= 1) continue;
+    const half = Math.sqrt(1 - Y * Y) * R;
+    const x0 = Math.max(0, Math.floor((cx - half) * k)), x1 = Math.min(cw - 1, Math.ceil((cx + half) * k));
+    for (let x = x0; x <= x1; x++) {
+      const X = ((x + 0.5) / k - cx) / R, r2 = X * X + Y * Y;
+      if (r2 >= 1) continue;
+      const Z = Math.sqrt(1 - r2);
+      const P0 = X * B.ex[0] + Y * B.ey[0] + Z * B.ez[0], P1 = X * B.ex[1] + Y * B.ey[1] + Z * B.ez[1], P2 = X * B.ex[2] + Y * B.ey[2] + Z * B.ez[2];
+      const lat = Math.asin(P2) / D2R, lon = Math.atan2(P1, P0) / D2R;
+      // surface colour: sharp regional image near you, world image elsewhere; NASA gaps fall back to Blue Marble
+      let dr = 10, dg = 30, db = 60, nr = 0, ng = 0, nb = 0;
+      if (reg && lon > reg[0] && lon < reg[2] && lat > reg[1] && lat < reg[3]) {
+        let i = px(rday, lon, lat, ...reg), t = rday.d;
+        if (t[i] + t[i + 1] + t[i + 2] < 24 && rbase) { t = rbase.d; i = px(rbase, lon, lat, ...reg); }
+        dr = t[i]; dg = t[i + 1]; db = t[i + 2];
+        if (rnight) { const j = px(rnight, lon, lat, ...reg); nr = rnight.d[j]; ng = rnight.d[j + 1]; nb = rnight.d[j + 2]; }
+      } else if (day || base) {
+        let t = day || base, i = px(t, lon, lat, -180, -90, 180, 90);
+        if (day && base && t.d[i] + t.d[i + 1] + t.d[i + 2] < 24) { t = base; i = px(base, lon, lat, -180, -90, 180, 90); }
+        dr = t.d[i]; dg = t.d[i + 1]; db = t.d[i + 2];
+        if (night) { const j = px(night, lon, lat, -180, -90, 180, 90); nr = night.d[j]; ng = night.d[j + 1]; nb = night.d[j + 2]; }
+      }
+      // sunlight: cos of the Sun's angle from straight overhead
+      const cz = P0 * S[0] + P1 * S[1] + P2 * S[2];
+      let w = (cz + 0.08) / 0.16; w = w < 0 ? 0 : w > 1 ? 1 : w * w * (3 - 2 * w);
+      const lit = 0.3 + 0.7 * Math.sqrt(cz > 0 ? cz : 0);
+      // city lights only stand out against land darkness (Black Marble is mostly dark blue sea)
+      const glow = Math.max(0, (nr + ng + nb) / 3 - 18) * 1.6;
+      let r = dr * lit * w + (dr * 0.05 + glow * 1.0) * (1 - w);
+      let g = dg * lit * w + (dg * 0.06 + glow * 0.82) * (1 - w);
+      let b = db * lit * w + (db * 0.1 + glow * 0.5 + 4) * (1 - w);
+      // orange glow along the day/night line
+      const tw = 1 - Math.abs(cz) / 0.1;
+      if (tw > 0) { r += 60 * tw; g += 22 * tw; }
+      // atmosphere haze towards the edge of the disc
+      const haze = Math.pow(1 - Z, 3) * (0.25 + 0.6 * w);
+      r = r * (1 - haze) + 110 * haze; g = g * (1 - haze) + 170 * haze; b = b * (1 - haze) + 255 * haze;
+      const o = (y * cw + x) * 4;
+      out[o] = r; out[o + 1] = g; out[o + 2] = b;
+      out[o + 3] = Math.min(255, (1 - Math.sqrt(r2)) * R * k * 255);   // soft edge
+    }
+  }
+  ctx.putImageData(earthImg, 0, 0);
+}
+// sharp image again shortly after dragging / zooming stops
+function interacting() {
+  fastUntil = performance.now() + 250;
+  clearTimeout(interacting.t);
+  interacting.t = setTimeout(() => { earthKey = ""; renderEarth(); }, 300);
+}
+// the Sun and stars move: refresh lighting and sky every 30 s
+setInterval(() => { renderEarth(); drawSky(); }, 30000);
+
+addEventListener("resize", () => { baseScale = null; drawStatic(); });
+requestAnimationFrame(animate);
+poll();
+setInterval(poll, 2000);
+</script>
+</body>
+</html>
