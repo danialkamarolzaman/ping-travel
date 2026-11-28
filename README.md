@@ -50,7 +50,7 @@ Copy `settings.example.json` to `settings.json` and edit it:
 
 1. Install [Lively Wallpaper](https://github.com/rocksdanister/lively) (free and open source, also in the Microsoft Store).
 2. Start the script with the desktop: put a shortcut to `pythonw.exe "path\to\ping_dashboard.py" --no-browser` in `shell:startup`.
-3. In Lively, click **+**, enter the URL `http://localhost:8799/?wallpaper` and set it as your wallpaper.
+3. In Lively, click **+**, choose **the file** `wallpaper.html` from this folder (not the URL) and set it as your wallpaper. The file waits until the script is running, then opens the dashboard. A URL wallpaper loaded before the script starts (for example at login) stays blank until you re-select it.
 
 Wallpaper mode moves the panel to the right, away from desktop icons. To drag or zoom the globe, set Lively's **Wallpaper input** to *Mouse*.
 
@@ -70,7 +70,7 @@ Wallpaper mode moves the panel to the right, away from desktop icons. To drag or
      <key>KeepAlive</key><true/>
    </dict></plist>
    ```
-3. In Plash, add the website `http://localhost:8799/?wallpaper`.
+3. In Plash, add `wallpaper.html` from this folder as a local website (`file:///path/to/wallpaper.html`). It waits for the script to start, then opens the dashboard.
 
 To drag the globe, use Plash's *Browsing Mode*.
 

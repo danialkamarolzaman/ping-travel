@@ -467,7 +467,6 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     router["ip"] = find_gateway()
-    find_location()
     for fn in (scan_loop, ping_loop, geo_loop, texture_loop):
         threading.Thread(target=fn, daemon=True).start()
     url = "http://localhost:%d" % PORT

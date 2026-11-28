@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ping travel wallpaper</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #02040a; color: #5b6678;
+               font: 13px -apple-system, "Segoe UI", system-ui, sans-serif;
+               display: flex; align-items: center; justify-content: center; }
+</style>
+</head>
+<body>
+<div id="msg">Waiting for Ping Travel to start…</div>
+<script>
+// Set THIS file as the wallpaper (not the URL): it is always there, waits until
+// ping_dashboard.py is running, then opens the dashboard. Change the port if you changed it.
+const URL_ = "http://localhost:8799";
+async function check() {
+  try {
+    await fetch(URL_ + "/version", { mode: "no-cors", cache: "no-store" });
+    location.replace(URL_ + "/?wallpaper");
+  } catch (e) {
+    setTimeout(check, 2000);
+  }
+}
+check();
+</script>
+</body>
+</html>
